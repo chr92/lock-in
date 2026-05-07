@@ -104,6 +104,7 @@ final class LockedWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
     func reload() { webView.reload() }
     func zoom(by factor: CGFloat) { webView.pageZoom *= factor }
     func resetZoom() { webView.pageZoom = 1.0 }
+    func resetToStart() { webView.load(URLRequest(url: config.initialURL)) }
 
     // MARK: - Multi-monitor blackout
 
@@ -155,7 +156,8 @@ final class LockedWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
         let view = TimerOverlay(
             state: state,
             primaryHost: config.initialURL.host ?? "",
-            onEndSession: { [weak self] in self?.onComplete() }
+            onEndSession: { [weak self] in self?.onComplete() },
+            onReset: { [weak self] in self?.resetToStart() }
         )
         let hosting = NSHostingController(rootView: view)
         let win = NSWindow(contentViewController: hosting)
@@ -315,6 +317,7 @@ struct TimerOverlay: View {
     @ObservedObject var state: LockSessionState
     let primaryHost: String
     let onEndSession: () -> Void
+    let onReset: () -> Void
     @State private var displayTime: TimeInterval = 0
     @State private var isVisible: Bool = false
     @State private var pendingDismiss: DispatchWorkItem?
@@ -363,22 +366,21 @@ struct TimerOverlay: View {
                     .font(.system(size: 10, weight: .semibold))
                     .tracking(2)
                     .foregroundColor(.green)
-                Text(format(displayTime))
-                    .font(.system(size: 22, weight: .semibold, design: .monospaced))
-                Text("Locked to \(primaryHost)")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                Divider()
+            }
+            Text(format(displayTime))
+                .font(.system(size: 22, weight: .semibold, design: .monospaced))
+            Text("Locked to \(primaryHost)")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Divider()
+            Button(action: onReset) {
+                Text("Return to original URL").frame(maxWidth: .infinity)
+            }
+            if state.isFreeflow {
                 Button(action: onEndSession) {
                     Text("End session").frame(maxWidth: .infinity)
                 }
-                .controlSize(.regular)
             } else {
-                Text(format(displayTime))
-                    .font(.system(size: 22, weight: .semibold, design: .monospaced))
-                Text("Locked to \(primaryHost)")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
                 Text("Drag to move")
                     .font(.caption2)
                     .foregroundColor(.secondary.opacity(0.7))

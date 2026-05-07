@@ -9,9 +9,9 @@ APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 EXEC_DIR="$APP_BUNDLE/Contents/MacOS"
 RES_DIR="$APP_BUNDLE/Contents/Resources"
 
-# Generate the icon if missing.
 if [ ! -f "Resources/AppIcon.icns" ]; then
-    ./make-icon.sh
+    echo "Error: Resources/AppIcon.icns is missing — it should be checked into the repo." >&2
+    exit 1
 fi
 
 rm -rf "$APP_BUNDLE"

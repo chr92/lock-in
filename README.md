@@ -48,8 +48,6 @@ Requires command-line tools (Xcode CLT or full Xcode) and an Apple Silicon Mac.
 ./install.sh         # copies it into /Applications
 ```
 
-`build.sh` invokes `make-icon.sh` automatically if `Resources/AppIcon.icns` is missing. The icon is committed to the repo, so this normally doesn't run.
-
 ## License
 
 MIT — see [LICENSE](LICENSE).
