@@ -2,7 +2,7 @@
 
 A native macOS app for monotasking on a single website. Pick a URL and a duration; the app opens a borderless full-screen window locked to that domain. The menu bar and Dock hide, Cmd-Tab is disabled, other monitors black out, and navigation away from the chosen domain is blocked. When the timer ends you can keep going in free-flow mode (count-up, no countdown) or end the session and return to the entry screen.
 
-This is a soft lock by design. Force-quit via Activity Monitor, `kill` from a Terminal, restart, or logout still works. The goal is to remove distractions, not to be a kernel-level barrier.
+Once a session is running, the lock window sits above every other app's window and disables Cmd-Tab and the Dock. Other apps can technically launch but their windows stay invisible behind the lock — including Activity Monitor. **In practice the only way out before the timer ends is to force-shut-down the machine** (hold the power button for ~10 seconds on a laptop). After the timer, the popover gives you an End Session button to return to the entry screen.
 
 Apple Silicon only.
 
@@ -31,13 +31,13 @@ In free-flow mode, hover the ring and click **End session** in the popover to re
 - 1Password's universal autofill panel (Cmd-Shift-Space by default) renders above the lock window and works as expected.
 - Cmd-R reloads, Cmd-+/- zooms, Cmd-0 resets zoom, Cmd-C/V/X/A/Z all work via the (hidden) Edit menu.
 
-## What's not enforced
+## Notes
 
-- Activity Monitor → Force Quit, `kill -9`, restart, and logout still terminate the app.
-- Cmd-Space (Spotlight) is best-effort blocked. macOS handles Spotlight as a system hotkey, so an in-app key monitor doesn't reliably catch it. Disable in **System Settings → Keyboard → Keyboard Shortcuts → Spotlight** if it leaks.
-- Hot corners are out of scope — they bypass everything. Disable while you're using the app.
-- Microphone access is denied to all sites (suppresses the orange privacy indicator dot). Google Docs voice typing won't work.
-- Notifications and other apps' floating panels can render above the lock window — the window level is intentionally `.floating` (not `.screenSaver`) so 1Password and OS dialogs work. Use Focus / Do Not Disturb to silence notifications during a session.
+- This is not a kernel-level lock. Your account *can* technically still kill the process — via SSH from a second machine, fast-user-switching to a second account, or booting into Recovery — but none of those are reachable from inside an active session because Activity Monitor, Terminal, and any other app you launch all open behind the lock window.
+- Microphone access is denied to all sites (suppresses the orange privacy indicator dot). Google Docs voice typing won't work as a result.
+- Notifications and 1Password's quick-access panel render above the lock window — the level is intentionally `.floating` (not `.screenSaver`) so OS-level helpers can appear. Turn on Focus / Do Not Disturb to silence notifications during a session.
+- Hot corners are out of scope. Disable any in System Settings before starting a session, otherwise they'll bypass the lock.
+- Cmd-Space (Spotlight) is best-effort blocked at the in-app level. Even if it slips through and launches another app, that app's window stays behind the lock anyway.
 
 ## Build from source
 
