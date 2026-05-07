@@ -1,0 +1,54 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14  # Apple Silicon
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build app
+        run: ./build.sh
+
+      - name: Package as zip
+        run: |
+          cd build
+          zip -ry LockIn.app.zip LockIn.app
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LockIn.app
+          path: build/LockIn.app.zip
+
+      # On every push to main, replace the rolling "latest" pre-release so
+      # users always have a stable URL to grab the most recent build from.
+      - name: Update rolling latest release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest build (main)
+          body: |
+            Rolling build of `main`. Auto-updated on every push.
+            Commit: ${{ github.sha }}
+          files: build/LockIn.app.zip
+          prerelease: true
+          make_latest: false
+
+      # Push a `vX.Y.Z` tag to publish a versioned release.
+      - name: Create tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/LockIn.app.zip
+          generate_release_notes: true

@@ -1,0 +1,36 @@
+#!/bin/bash
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+# Build if missing.
+if [ ! -d "build/LockIn.app" ]; then
+    ./build.sh
+fi
+
+DEST="/Applications/LockIn.app"
+
+# Replace any prior install. /Applications usually allows the user to write
+# without sudo; if not, fall back.
+if [ -d "$DEST" ]; then
+    rm -rf "$DEST" 2>/dev/null || sudo rm -rf "$DEST"
+fi
+
+if cp -R "build/LockIn.app" "$DEST" 2>/dev/null; then
+    :
+else
+    sudo cp -R "build/LockIn.app" "$DEST"
+fi
+
+# Strip macOS quarantine attribute so Gatekeeper doesn't complain about an
+# unsigned app on first launch.
+xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
+
+echo
+echo "Installed to $DEST"
+echo
+echo "Next steps:"
+echo "  1. Open Finder → Applications → drag LockIn into the Dock."
+echo "  2. First launch: macOS may say it's from an unidentified developer."
+echo "     Right-click LockIn in the Dock → Open → Open in the dialog."
+echo "     After that, single-click to launch normally."
