@@ -16,8 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The runner's workspace isn't file-provider synced, so building in-tree
+      # is safe here and keeps the artifact paths simple.
       - name: Build app
         run: ./build.sh
+        env:
+          LOCKIN_BUILD_DIR: ${{ github.workspace }}/build
 
       - name: Package as zip
         run: |

@@ -29,9 +29,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let appMenu = NSMenu()
         let aboutItem = NSMenuItem(
             title: "About Lock In",
-            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            action: #selector(showAbout(_:)),
             keyEquivalent: ""
         )
+        aboutItem.target = self
         appMenu.addItem(aboutItem)
         appMenu.addItem(.separator())
         // Safe to expose unconditionally: applicationShouldTerminate refuses
@@ -77,6 +78,62 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(viewItem)
 
         NSApp.mainMenu = mainMenu
+    }
+
+    @objc func showAbout(_ sender: Any?) {
+        let body = """
+        Lock In opens one website in a full-screen window and keeps you there \
+        for a set time. Optionally it alternates focus blocks with breaks.
+
+        How the lock works
+
+        The session window is borderless and sits above every other app's \
+        window, on every Space. App switching, the Dock, the menu bar, the \
+        Apple menu, Cmd-Q and the Force Quit dialog are all disabled while a \
+        session runs. Other apps can still launch, but their windows open \
+        behind the lock window, so they're invisible and unclickable — \
+        including Activity Monitor. Additional monitors are blacked out.
+
+        Navigation is restricted to the domain you chose and its subdomains. \
+        Sign-in providers are always permitted, otherwise login flows would \
+        dead-end mid-redirect. Iframes and embedded widgets load freely so \
+        captchas and OAuth popups work.
+
+        How you get out
+
+        A single session ends when the timer does; you then choose to continue \
+        in free-flow or finish. In pomodoro mode focus and break alternate, and \
+        you can end the cycle from the break screen or the floating countdown.
+
+        Before then, there is no in-app exit. This is deliberate. It is not, \
+        however, unbreakable: the process runs as you, so a force shutdown \
+        (hold the power button), an SSH session from another machine, or \
+        booting to Recovery will all end it. There is no privileged helper or \
+        system extension involved. The lock is strong enough that quitting has \
+        to be a decision rather than an impulse — not strong enough to survive \
+        someone genuinely determined.
+
+        Requires macOS 13 or later on Apple Silicon.
+        """
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 2
+        paragraph.paragraphSpacing = 8
+
+        let credits = NSAttributedString(
+            string: body,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11),
+                .paragraphStyle: paragraph,
+                .foregroundColor: NSColor.labelColor,
+            ]
+        )
+
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: credits,
+            .applicationVersion: "build \(EntryView.buildStamp)",
+        ])
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc func reloadPage(_ sender: Any?) { lockedController?.reload() }

@@ -54,9 +54,11 @@ To end a cycle: hover the floating countdown and click **End pomodoro**, or use 
 Requires command-line tools (Xcode CLT or full Xcode) and an Apple Silicon Mac.
 
 ```
-./build.sh           # produces build/LockIn.app
-./install.sh         # copies it into /Applications
+./build.sh           # produces ~/Library/Caches/LockInBuild/LockIn.app
+./install.sh         # rebuilds, then copies into /Applications
 ```
+
+The bundle is built outside the checkout on purpose. If the repo sits in an iCloud Drive or other file-provider synced folder, the sync daemon re-tags the bundle with `com.apple.FinderInfo` moments after signing, which invalidates the signature non-deterministically. Override the location with `LOCKIN_BUILD_DIR` if you want it elsewhere.
 
 ## License
 

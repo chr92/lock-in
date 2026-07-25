@@ -3,10 +3,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-# Build if missing.
-if [ ! -d "build/LockIn.app" ]; then
-    ./build.sh
-fi
+BUILD_DIR="${LOCKIN_BUILD_DIR:-$HOME/Library/Caches/LockInBuild}"
+SOURCE_APP="$BUILD_DIR/LockIn.app"
+
+# Always rebuild so an install can't quietly ship a stale bundle.
+./build.sh
 
 DEST="/Applications/LockIn.app"
 
@@ -24,15 +25,25 @@ if [ -d "$DEST" ]; then
     rm -rf "$DEST" 2>/dev/null || sudo rm -rf "$DEST"
 fi
 
-if cp -R "build/LockIn.app" "$DEST" 2>/dev/null; then
+if cp -R "$SOURCE_APP" "$DEST" 2>/dev/null; then
     :
 else
-    sudo cp -R "build/LockIn.app" "$DEST"
+    sudo cp -R "$SOURCE_APP" "$DEST"
 fi
 
 # Strip macOS quarantine attribute so Gatekeeper doesn't complain about an
 # unsigned app on first launch.
 xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
+
+# /Applications isn't file-provider synced, so the signature should hold here
+# even when the checkout itself is. Verify rather than assume.
+if ! codesign --verify --strict "$DEST" 2>/dev/null; then
+    echo "Warning: signature check failed at $DEST; re-signing in place." >&2
+    xattr -cr "$DEST" 2>/dev/null || true
+    find "$DEST" -exec xattr -d com.apple.FinderInfo {} \; 2>/dev/null || true
+    codesign --force --sign - "$DEST"
+    codesign --verify --strict "$DEST"
+fi
 
 echo
 echo "Installed to $DEST"

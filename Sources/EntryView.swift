@@ -191,7 +191,7 @@ struct EntryView: View {
             }
         }
         .padding(20)
-        .frame(width: 460, height: 640)
+        .frame(width: 460, height: 580)
     }
 
     // MARK: - Break screen
@@ -291,14 +291,6 @@ struct EntryView: View {
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
             .disabled(totalSeconds == 0 || parsed == nil)
-
-            Text(mode == .pomodoro
-                 ? "Subdomains are included automatically. Focus and break alternate until you stop it."
-                 : "Subdomains are included automatically. Once a session starts, other apps open behind the lock window — expect to see it through.")
-                .font(.caption2)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
 
             Text("build \(Self.buildStamp)")
                 .font(.caption2)
