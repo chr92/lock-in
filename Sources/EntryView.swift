@@ -170,6 +170,8 @@ struct EntryView: View {
     @State private var breakMinutes: Int = 5
     @State private var mode: SessionMode = .single
     @State private var validationError: String?
+    @State private var isValidating = false
+    @State private var allowOverride = false
 
     let onStart: (LockConfig) -> Void
     let onStopPomodoro: () -> Void
@@ -252,6 +254,11 @@ struct EntryView: View {
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 15, design: .monospaced))
                 .multilineTextAlignment(.center)
+                .onChange(of: urlString) { _ in
+                    // A previous failure shouldn't linger over a new domain.
+                    validationError = nil
+                    allowOverride = false
+                }
 
             TextField("What's your focus?", text: $intention)
                 .textFieldStyle(.roundedBorder)
@@ -279,18 +286,31 @@ struct EntryView: View {
             Spacer(minLength: 0)
 
             if let err = validationError {
-                Text(err).foregroundColor(.red).font(.callout)
+                Text(err)
+                    .foregroundColor(.red)
+                    .font(.callout)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Button(action: start) {
-                Text(mode == .pomodoro ? "Start pomodoro" : "Start lock-in")
+                Text(isValidating
+                     ? "Checking…"
+                     : (mode == .pomodoro ? "Start pomodoro" : "Start lock-in"))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
-            .disabled(totalSeconds == 0 || parsed == nil)
+            .disabled(isValidating || totalSeconds == 0 || parsed == nil)
+
+            // Escape hatch for intranet hosts or a flaky connection, where the
+            // check can fail on a domain that's actually fine.
+            if allowOverride, let (url, host) = parsed {
+                Button("Start anyway") { beginSession(url: url, host: host) }
+                    .controlSize(.small)
+            }
 
             Text("build \(Self.buildStamp)")
                 .font(.caption2)
@@ -333,6 +353,58 @@ struct EntryView: View {
         return String(format: "%02d:%02d", m, s)
     }
 
+    /// Rejects obvious nonsense before we bother the network: every label must
+    /// be a legal hostname label and the TLD must be alphabetic. This won't
+    /// catch a plausible-but-wrong name like "docs.googlecom" — that's what the
+    /// reachability check is for.
+    private func isPlausibleHost(_ host: String) -> Bool {
+        if host == "localhost" { return true }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2 else { return false }
+        for label in labels {
+            guard !label.isEmpty, label.count <= 63,
+                  !label.hasPrefix("-"), !label.hasSuffix("-"),
+                  label.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" })
+            else { return false }
+        }
+        guard let tld = labels.last, tld.count >= 2, tld.allSatisfy({ $0.isLetter })
+        else { return false }
+        return true
+    }
+
+    /// Getting locked onto a domain that doesn't resolve means staring at an
+    /// error page until the timer runs out, so confirm it answers first.
+    private func verifyReachable(_ url: URL, completion: @escaping (String?) -> Void) {
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 8
+        if let agent = BrowserIdentity.userAgent {
+            request.setValue(agent, forHTTPHeaderField: "User-Agent")
+        }
+        URLSession.shared.dataTask(with: request) { _, response, error in
+            DispatchQueue.main.async {
+                if let urlError = error as? URLError {
+                    switch urlError.code {
+                    case .cannotFindHost, .dnsLookupFailed:
+                        completion("Couldn't find that domain — check the spelling.")
+                    case .notConnectedToInternet:
+                        completion("No internet connection.")
+                    case .timedOut:
+                        completion("That domain didn't respond in time.")
+                    case .cannotConnectToHost:
+                        completion("Couldn't connect to that domain.")
+                    default:
+                        // Any HTTP response at all means the host exists; only
+                        // transport-level failures are disqualifying.
+                        completion(response == nil ? "Couldn't reach that domain." : nil)
+                    }
+                } else {
+                    completion(nil)
+                }
+            }
+        }.resume()
+    }
+
     private func start() {
         guard let (url, host) = parsed else {
             validationError = "Enter a valid domain."
@@ -342,13 +414,33 @@ struct EntryView: View {
             validationError = "Set a duration."
             return
         }
+        guard isPlausibleHost(host) else {
+            validationError = "\"\(host)\" doesn't look like a domain."
+            return
+        }
 
+        validationError = nil
+        allowOverride = false
+        isValidating = true
+        verifyReachable(url) { failure in
+            isValidating = false
+            if let failure = failure {
+                validationError = failure
+                allowOverride = true
+            } else {
+                beginSession(url: url, host: host)
+            }
+        }
+    }
+
+    private func beginSession(url: URL, host: String) {
         // Login providers are always permitted: without them any sign-in flow
         // dead-ends mid-redirect, which makes the lock unusable rather than strict.
         var allowed: Set<String> = [host]
         for provider in authProviderHosts { allowed.insert(provider) }
 
         validationError = nil
+        allowOverride = false
         onStart(LockConfig(
             initialURL: url,
             allowedHosts: allowed,
