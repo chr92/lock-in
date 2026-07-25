@@ -6,13 +6,7 @@ import SwiftUI
 // backing for 904x336 css), producing blurry text. Claiming Chrome makes
 // 750words.com return 403. So the default reports Safari at whatever version
 // is actually installed on this machine, which stays correct over time.
-enum BrowserIdentity: String, CaseIterable, Identifiable {
-    case safari = "Safari"
-    case chrome = "Chrome"
-    case system = "System default"
-
-    var id: String { rawValue }
-
+enum BrowserIdentity {
     /// Version of Safari installed on this machine, e.g. "26.5".
     static var installedSafariVersion: String? {
         guard let info = NSDictionary(contentsOfFile: "/Applications/Safari.app/Contents/Info.plist"),
@@ -23,34 +17,22 @@ enum BrowserIdentity: String, CaseIterable, Identifiable {
     }
 
     /// nil means leave WKWebView's own user agent alone.
-    var userAgent: String? {
-        switch self {
-        case .safari:
-            // Never hardcode a version — a stale one silently degrades sites.
-            // If Safari can't be found, fall back to the stock agent rather
-            // than guessing a version number.
-            guard let version = Self.installedSafariVersion else { return nil }
-            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
-                 + "(KHTML, like Gecko) Version/\(version) Safari/605.1.15"
-        case .chrome:
-            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-                 + "(KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
-        case .system:
-            return nil
-        }
+    ///
+    /// Never hardcode a version — a stale one silently degrades sites, and
+    /// Chrome is not a safe substitute (750words.com answers it with a 403).
+    /// If Safari can't be found, fall back to the stock agent rather than
+    /// guessing a version number.
+    static var userAgent: String? {
+        guard let version = installedSafariVersion else { return nil }
+        return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+             + "(KHTML, like Gecko) Version/\(version) Safari/605.1.15"
     }
+}
 
-    var subtitle: String {
-        switch self {
-        case .safari:
-            return Self.installedSafariVersion.map { "Reports Safari \($0) (installed version)" }
-                ?? "Safari not found — using the built-in agent"
-        case .chrome:
-            return "Only if a site misbehaves under Safari"
-        case .system:
-            return "WKWebView's own agent; some sites warn about it"
-        }
-    }
+enum SessionMode: String, CaseIterable, Identifiable {
+    case single = "Single session"
+    case pomodoro = "Pomodoro"
+    var id: String { rawValue }
 }
 
 struct LockConfig {
@@ -58,17 +40,33 @@ struct LockConfig {
     let allowedHosts: Set<String>
     let duration: TimeInterval
     let userAgent: String?
+    /// Non-nil puts the session in pomodoro mode: when the focus timer ends the
+    /// lock releases for this long, then re-locks automatically.
+    let breakDuration: TimeInterval?
+}
+
+/// Drives the break screen. Owned by AppDelegate so it survives the lock
+/// window being torn down and rebuilt between focus blocks.
+final class PomodoroState: ObservableObject {
+    @Published var isOnBreak: Bool = false
+    @Published var breakEndTime: Date?
+    @Published var completedFocusBlocks: Int = 0
 }
 
 struct EntryView: View {
+    @ObservedObject var pomodoro: PomodoroState
+
     @State private var urlString: String = ""
     @State private var hours: Int = 0
     @State private var minutes: Int = 10
+    @State private var breakMinutes: Int = 5
+    @State private var mode: SessionMode = .single
     @State private var allowAuthProviders: Bool = true
-    @State private var identity: BrowserIdentity = .safari
     @State private var validationError: String?
 
     let onStart: (LockConfig) -> Void
+    let onStopPomodoro: () -> Void
+    let onSkipBreak: () -> Void
 
     private let authProviderHosts: [String] = [
         "accounts.google.com",
@@ -78,7 +76,67 @@ struct EntryView: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        Group {
+            if pomodoro.isOnBreak {
+                breakView
+            } else {
+                setupView
+            }
+        }
+        .padding(20)
+        .frame(width: 460, height: 560)
+    }
+
+    // MARK: - Break screen
+
+    private var breakView: some View {
+        VStack(spacing: 16) {
+            Spacer()
+
+            Text("Break")
+                .font(.system(size: 28, weight: .bold))
+
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                Text(format(max(0, pomodoro.breakEndTime?.timeIntervalSinceNow ?? 0)))
+                    .font(.system(size: 56, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+            }
+
+            if let end = pomodoro.breakEndTime {
+                Text("Focus resumes at \(end.formatted(date: .omitted, time: .shortened))")
+                    .font(.callout)
+                    .foregroundColor(.secondary)
+            }
+
+            if pomodoro.completedFocusBlocks > 0 {
+                Text("\(pomodoro.completedFocusBlocks) focus block\(pomodoro.completedFocusBlocks == 1 ? "" : "s") done")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            Spacer()
+
+            Button(action: onSkipBreak) {
+                Text("Start focus now").frame(maxWidth: .infinity).padding(.vertical, 4)
+            }
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+
+            Button(action: onStopPomodoro) {
+                Text("Stop pomodoro").frame(maxWidth: .infinity).padding(.vertical, 4)
+            }
+            .controlSize(.large)
+
+            Text("You can quit the app entirely with Cmd-Q during a break.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+    }
+
+    // MARK: - Setup screen
+
+    private var setupView: some View {
+        VStack(alignment: .leading, spacing: 14) {
             Text("Lock In")
                 .font(.system(size: 28, weight: .bold))
 
@@ -96,8 +154,15 @@ struct EntryView: View {
                     .foregroundColor(.secondary)
             }
 
+            Picker("Mode", selection: $mode) {
+                ForEach(SessionMode.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
             VStack(alignment: .leading, spacing: 6) {
-                Text("Duration").font(.caption).foregroundColor(.secondary)
+                Text(mode == .pomodoro ? "Focus length" : "Duration")
+                    .font(.caption).foregroundColor(.secondary)
                 HStack(spacing: 16) {
                     Stepper("\(hours) h", value: $hours, in: 0...12)
                         .frame(maxWidth: 110)
@@ -110,19 +175,24 @@ struct EntryView: View {
                 }
             }
 
+            if mode == .pomodoro {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Break length").font(.caption).foregroundColor(.secondary)
+                    Stepper(
+                        "\(breakMinutes) min",
+                        onIncrement: { breakMinutes = min(60, bumpMinutes(breakMinutes, up: true)) },
+                        onDecrement: { breakMinutes = max(1, bumpMinutes(breakMinutes, up: false)) }
+                    )
+                    .frame(maxWidth: 130)
+                    Text("Focus and break alternate until you stop it. A floating countdown stays on screen during the break.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             Toggle("Allow login redirects (Google, Apple, Microsoft)", isOn: $allowAuthProviders)
                 .font(.callout)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Picker("Identify as", selection: $identity) {
-                    ForEach(BrowserIdentity.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                Text(identity.subtitle)
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-            }
 
             if let err = validationError {
                 Text(err).foregroundColor(.red).font(.callout)
@@ -131,7 +201,7 @@ struct EntryView: View {
             Spacer(minLength: 0)
 
             Button(action: start) {
-                Text("Start Lock-In")
+                Text(mode == .pomodoro ? "Start Pomodoro" : "Start Lock-In")
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
             }
@@ -148,8 +218,6 @@ struct EntryView: View {
                 .font(.caption2)
                 .foregroundColor(.secondary.opacity(0.6))
         }
-        .padding(20)
-        .frame(width: 460, height: 470)
     }
 
     // Stamped by build.sh into the bundle's Info.plist at build time, so a
@@ -182,6 +250,15 @@ struct EntryView: View {
         return (url, host)
     }
 
+    private func format(_ t: TimeInterval) -> String {
+        let total = Int(t.rounded())
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+        return String(format: "%02d:%02d", m, s)
+    }
+
     private func start() {
         guard let (url, host) = parsed else {
             validationError = "Enter a valid URL."
@@ -202,7 +279,8 @@ struct EntryView: View {
             initialURL: url,
             allowedHosts: allowed,
             duration: TimeInterval(totalSeconds),
-            userAgent: identity.userAgent
+            userAgent: BrowserIdentity.userAgent,
+            breakDuration: mode == .pomodoro ? TimeInterval(breakMinutes * 60) : nil
         ))
     }
 }

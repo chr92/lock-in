@@ -13,12 +13,20 @@ Download the latest `LockIn.app.zip` from the [Releases](../../releases) page, u
 ## Use
 
 1. Open the app and enter the site you want to lock yourself into (e.g. `750words.com`, `docs.google.com`). Subdomains are included automatically — entering `google.com` covers `docs.google.com`, `accounts.google.com`, etc.
-2. Pick a duration. Below 5 minutes the stepper goes in 1-minute increments, otherwise 5.
-3. Click **Start Lock-In**. The browser fills the screen.
-4. Hover the small ring in the top-right to see remaining time. Drag it if it's covering UI you need.
-5. When the timer ends, choose **Keep going** (free-flow mode, ring turns green, count-up clock) or **End session**.
+2. Choose **Single session** or **Pomodoro**.
+3. Pick a duration. Below 5 minutes the stepper goes in 1-minute increments, otherwise 5.
+4. Click **Start**. The browser fills the screen.
+5. Hover the small ring in the top-right to see remaining time, return to the original URL, or end the session. Drag it if it's covering UI you need.
 
-In free-flow mode, hover the ring and click **End session** in the popover to return to the entry screen.
+### Single session
+
+When the timer ends you're asked to **Keep going** — free-flow mode, where the ring turns green and counts up with no limit — or **End session**, which returns to the setup screen. In free-flow, hover the ring and click **End session** to finish.
+
+### Pomodoro
+
+Focus and break alternate automatically until you stop it. When a focus block ends the lock releases and the setup window becomes a break screen with a countdown; a floating countdown also stays on top across all Spaces so the remaining break time is visible while you're in other apps.
+
+To end a cycle: hover the floating countdown and click **End pomodoro**, or use **Stop pomodoro** on the break screen. Both return to setup without starting another focus block. **Focus now** skips the rest of the break. Cmd-Q also works during a break.
 
 ## What's enforced
 
@@ -28,7 +36,7 @@ In free-flow mode, hover the ring and click **End session** in the popover to re
 - Other monitors are blacked out with a "Move lock-in here" button (in case the wrong screen got picked).
 - Cmd-Q is intercepted; the only in-app way to quit is the End Session button.
 - Cookies persist across sessions via `WKWebsiteDataStore.default()`, so logins to Google Docs / 750words / etc. survive restarts.
-- The browser identifies itself as the version of Safari actually installed on the machine, read at launch. Sites behave differently per user agent — claiming an old Safari made Google Docs rasterize its document canvas at half resolution (blurry text), and claiming Chrome made 750words.com return 403 — so the version is never hardcoded. The setup screen has a picker if a specific site needs something else.
+- The browser identifies itself as the version of Safari actually installed on the machine, read at launch. Sites behave differently per user agent — claiming an old Safari made Google Docs rasterize its document canvas at half resolution (blurry text), and claiming Chrome made 750words.com return 403 — so the version is never hardcoded and tracks OS updates automatically.
 - 1Password's universal autofill panel (Cmd-Shift-Space by default) renders above the lock window and works as expected.
 - Cmd-R reloads, Cmd-+/- zooms, Cmd-0 resets zoom, Cmd-C/V/X/A/Z all work via the (hidden) Edit menu.
 

@@ -229,6 +229,13 @@ final class LockedWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
     }
 
     private func presentTimeUp() {
+        // Pomodoro runs unattended: a finished focus block rolls straight into
+        // the break rather than waiting on a prompt.
+        if config.breakDuration != nil {
+            onComplete()
+            return
+        }
+
         let alert = NSAlert()
         alert.messageText = "Time's up"
         alert.informativeText = "Keep going in free-flow mode (no countdown), or end the session now?"
@@ -425,6 +432,71 @@ struct TimerOverlay: View {
         let m = (total % 3600) / 60
         let s = total % 60
         if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+        return String(format: "%02d:%02d", m, s)
+    }
+}
+
+// MARK: - Floating break countdown
+
+/// Stays on top across Spaces during a pomodoro break so the remaining time is
+/// visible while working in other apps.
+struct BreakCountdownView: View {
+    @ObservedObject var pomodoro: PomodoroState
+    let onSkip: () -> Void
+    let onStop: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let remaining = max(0, pomodoro.breakEndTime?.timeIntervalSinceNow ?? 0)
+            VStack(spacing: 2) {
+                Text("BREAK")
+                    .font(.system(size: 9, weight: .semibold))
+                    .tracking(2)
+                    .foregroundColor(.white.opacity(0.6))
+                Text(format(remaining))
+                    .font(.system(size: 30, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundColor(.white)
+                if isHovering {
+                    // Both escape hatches live here so ending a pomodoro never
+                    // requires digging the setup window out from behind others.
+                    HStack(spacing: 10) {
+                        Button(action: onSkip) {
+                            Text("Focus now").font(.caption2)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundColor(.white.opacity(0.85))
+
+                        Text("·").font(.caption2).foregroundColor(.white.opacity(0.35))
+
+                        Button(action: onStop) {
+                            Text("End pomodoro").font(.caption2)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundColor(.orange.opacity(0.95))
+                    }
+                } else {
+                    Text(remaining <= 60 ? "starting soon" : "hover for options")
+                        .font(.caption2)
+                        .foregroundColor(
+                            remaining <= 60 ? .orange : .white.opacity(0.45)
+                        )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color.black.opacity(0.78))
+            )
+        }
+        .onHover { isHovering = $0 }
+    }
+
+    private func format(_ t: TimeInterval) -> String {
+        let total = Int(t.rounded())
+        let m = total / 60
+        let s = total % 60
         return String(format: "%02d:%02d", m, s)
     }
 }

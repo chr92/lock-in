@@ -5,6 +5,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var entryWindow: NSWindow?
     var lockedController: LockedWindowController?
 
+    let pomodoro = PomodoroState()
+    private var currentConfig: LockConfig?
+    private var pomodoroActive = false
+    private var breakTimer: Timer?
+    private var breakCountdownWindow: NSPanel?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
         showEntry()
@@ -77,9 +83,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func showEntry() {
-        let view = EntryView { config in
-            self.startLock(config: config)
-        }
+        let view = EntryView(
+            pomodoro: pomodoro,
+            onStart: { [weak self] config in self?.startLock(config: config) },
+            onStopPomodoro: { [weak self] in self?.stopPomodoro() },
+            onSkipBreak: { [weak self] in self?.endBreak() }
+        )
         let hosting = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: hosting)
         window.title = "Lock In"
@@ -93,6 +102,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func startLock(config: LockConfig) {
+        currentConfig = config
+        if config.breakDuration != nil { pomodoroActive = true }
+        hideBreakCountdown()
+        pomodoro.isOnBreak = false
+        pomodoro.breakEndTime = nil
+
         entryWindow?.orderOut(nil)
         let controller = LockedWindowController(config: config) { [weak self] in
             self?.endLock()
@@ -112,6 +127,94 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         lockedController?.tearDown()
         lockedController = nil
+
+        // In pomodoro mode a finished focus block rolls straight into a break.
+        if pomodoroActive, let seconds = currentConfig?.breakDuration {
+            pomodoro.completedFocusBlocks += 1
+            beginBreak(seconds: seconds)
+        }
+    }
+
+    // MARK: - Pomodoro
+
+    private func beginBreak(seconds: TimeInterval) {
+        pomodoro.isOnBreak = true
+        pomodoro.breakEndTime = Date().addingTimeInterval(seconds)
+        showBreakCountdown()
+
+        breakTimer?.invalidate()
+        breakTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self = self, let end = self.pomodoro.breakEndTime else { return }
+            if Date() >= end { self.endBreak() }
+        }
+    }
+
+    /// Ends the break early or on time and re-locks for the next focus block.
+    func endBreak() {
+        breakTimer?.invalidate(); breakTimer = nil
+        hideBreakCountdown()
+        pomodoro.isOnBreak = false
+        pomodoro.breakEndTime = nil
+        guard pomodoroActive, let config = currentConfig else { return }
+        startLock(config: config)
+    }
+
+    /// Leaves pomodoro mode entirely and returns to the setup screen. Reachable
+    /// from the break screen and from the floating countdown, so a finished
+    /// session never needs the timer to be waited out.
+    func stopPomodoro() {
+        breakTimer?.invalidate(); breakTimer = nil
+        hideBreakCountdown()
+        pomodoroActive = false
+        pomodoro.isOnBreak = false
+        pomodoro.breakEndTime = nil
+        pomodoro.completedFocusBlocks = 0
+        currentConfig = nil
+
+        // Surface the setup screen so it's obvious the cycle has stopped.
+        if let win = entryWindow {
+            win.makeKeyAndOrderFront(nil)
+        } else {
+            showEntry()
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// A small always-on-top countdown so the break remains visible while
+    /// working in other apps — the entry window is easily buried otherwise.
+    private func showBreakCountdown() {
+        guard breakCountdownWindow == nil else { return }
+        let view = BreakCountdownView(
+            pomodoro: pomodoro,
+            onSkip: { [weak self] in self?.endBreak() },
+            onStop: { [weak self] in self?.stopPomodoro() }
+        )
+        let hosting = NSHostingController(rootView: view)
+        // .nonactivatingPanel keeps focus in whatever app you're using.
+        let panel = NSPanel(contentViewController: hosting)
+        panel.styleMask = [.borderless, .nonactivatingPanel]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        panel.isMovableByWindowBackground = true
+        panel.hidesOnDeactivate = false
+        panel.setContentSize(NSSize(width: 210, height: 96))
+        if let screen = NSScreen.main {
+            panel.setFrameOrigin(NSPoint(
+                x: screen.frame.maxX - 210 - 24,
+                y: screen.frame.maxY - 96 - 24
+            ))
+        }
+        panel.setFrameAutosaveName("LockInBreakCountdown")
+        panel.orderFrontRegardless()
+        breakCountdownWindow = panel
+    }
+
+    private func hideBreakCountdown() {
+        breakCountdownWindow?.orderOut(nil)
+        breakCountdownWindow = nil
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
