@@ -19,6 +19,12 @@ mkdir -p "$EXEC_DIR" "$RES_DIR"
 cp Info.plist "$APP_BUNDLE/Contents/Info.plist"
 cp Resources/AppIcon.icns "$RES_DIR/AppIcon.icns"
 
+# Stamp a build timestamp into the bundle (not the source plist) so the running
+# app can report exactly which build it is — shown in the timer popover.
+BUILD_STAMP="$(date +%Y%m%d-%H%M%S)"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_STAMP" \
+    "$APP_BUNDLE/Contents/Info.plist"
+
 # arm64-only, optimized release. -whole-module-optimization lets the
 # compiler inline across files and produces a smaller, faster binary.
 swiftc -O -whole-module-optimization \

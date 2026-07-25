@@ -63,8 +63,7 @@ final class LockedWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
-        webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
-        webView.load(URLRequest(url: config.initialURL))
+        webView.customUserAgent = config.userAgent
 
         window = KeyableWindow(
             contentRect: frame,
@@ -82,6 +81,13 @@ final class LockedWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(webView)
+
+        // Load AFTER the window is on-screen so WKWebView has a known backing
+        // scale factor when canvas-heavy pages (Google Docs) initialize their
+        // renderer. Loading before makeKeyAndOrderFront made Docs blurry on
+        // retina because window.devicePixelRatio started at 1× and the canvas
+        // never re-sampled to 2×.
+        webView.load(URLRequest(url: config.initialURL))
 
         installOverlay(parentFrame: frame)
         installKioskMode()

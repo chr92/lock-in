@@ -10,6 +10,14 @@ fi
 
 DEST="/Applications/LockIn.app"
 
+# A running instance keeps the old binary in memory, and clicking the Dock icon
+# just re-activates it — so an "install" can silently appear to do nothing.
+if pgrep -x LockIn >/dev/null 2>&1; then
+    echo "Quitting running LockIn instance..."
+    killall LockIn 2>/dev/null || true
+    while pgrep -x LockIn >/dev/null 2>&1; do sleep 0.2; done
+fi
+
 # Replace any prior install. /Applications usually allows the user to write
 # without sudo; if not, fall back.
 if [ -d "$DEST" ]; then

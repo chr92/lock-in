@@ -1,9 +1,63 @@
 import SwiftUI
 
+// The user agent materially changes how sites behave, and a *stale* one is
+// actively harmful — claiming Safari 18.3 made Google Docs take a legacy code
+// path that rasterized the document canvas at half size (verified: 452x168
+// backing for 904x336 css), producing blurry text. Claiming Chrome makes
+// 750words.com return 403. So the default reports Safari at whatever version
+// is actually installed on this machine, which stays correct over time.
+enum BrowserIdentity: String, CaseIterable, Identifiable {
+    case safari = "Safari"
+    case chrome = "Chrome"
+    case system = "System default"
+
+    var id: String { rawValue }
+
+    /// Version of Safari installed on this machine, e.g. "26.5".
+    static var installedSafariVersion: String? {
+        guard let info = NSDictionary(contentsOfFile: "/Applications/Safari.app/Contents/Info.plist"),
+              let version = info["CFBundleShortVersionString"] as? String,
+              !version.isEmpty
+        else { return nil }
+        return version
+    }
+
+    /// nil means leave WKWebView's own user agent alone.
+    var userAgent: String? {
+        switch self {
+        case .safari:
+            // Never hardcode a version — a stale one silently degrades sites.
+            // If Safari can't be found, fall back to the stock agent rather
+            // than guessing a version number.
+            guard let version = Self.installedSafariVersion else { return nil }
+            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+                 + "(KHTML, like Gecko) Version/\(version) Safari/605.1.15"
+        case .chrome:
+            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                 + "(KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
+        case .system:
+            return nil
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .safari:
+            return Self.installedSafariVersion.map { "Reports Safari \($0) (installed version)" }
+                ?? "Safari not found — using the built-in agent"
+        case .chrome:
+            return "Only if a site misbehaves under Safari"
+        case .system:
+            return "WKWebView's own agent; some sites warn about it"
+        }
+    }
+}
+
 struct LockConfig {
     let initialURL: URL
     let allowedHosts: Set<String>
     let duration: TimeInterval
+    let userAgent: String?
 }
 
 struct EntryView: View {
@@ -11,6 +65,7 @@ struct EntryView: View {
     @State private var hours: Int = 0
     @State private var minutes: Int = 10
     @State private var allowAuthProviders: Bool = true
+    @State private var identity: BrowserIdentity = .safari
     @State private var validationError: String?
 
     let onStart: (LockConfig) -> Void
@@ -58,6 +113,17 @@ struct EntryView: View {
             Toggle("Allow login redirects (Google, Apple, Microsoft)", isOn: $allowAuthProviders)
                 .font(.callout)
 
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("Identify as", selection: $identity) {
+                    ForEach(BrowserIdentity.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Text(identity.subtitle)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+
             if let err = validationError {
                 Text(err).foregroundColor(.red).font(.callout)
             }
@@ -77,10 +143,19 @@ struct EntryView: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            Text("build \(Self.buildStamp)")
+                .font(.caption2)
+                .foregroundColor(.secondary.opacity(0.6))
         }
         .padding(20)
-        .frame(width: 460, height: 420)
+        .frame(width: 460, height: 470)
     }
+
+    // Stamped by build.sh into the bundle's Info.plist at build time, so a
+    // running app can always be traced back to a specific build.
+    static let buildStamp: String =
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
 
     private var totalSeconds: Int { hours * 3600 + minutes * 60 }
 
@@ -126,7 +201,8 @@ struct EntryView: View {
         onStart(LockConfig(
             initialURL: url,
             allowedHosts: allowed,
-            duration: TimeInterval(totalSeconds)
+            duration: TimeInterval(totalSeconds),
+            userAgent: identity.userAgent
         ))
     }
 }

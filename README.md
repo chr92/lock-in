@@ -28,6 +28,7 @@ In free-flow mode, hover the ring and click **End session** in the popover to re
 - Other monitors are blacked out with a "Move lock-in here" button (in case the wrong screen got picked).
 - Cmd-Q is intercepted; the only in-app way to quit is the End Session button.
 - Cookies persist across sessions via `WKWebsiteDataStore.default()`, so logins to Google Docs / 750words / etc. survive restarts.
+- The browser identifies itself as the version of Safari actually installed on the machine, read at launch. Sites behave differently per user agent — claiming an old Safari made Google Docs rasterize its document canvas at half resolution (blurry text), and claiming Chrome made 750words.com return 403 — so the version is never hardcoded. The setup screen has a picker if a specific site needs something else.
 - 1Password's universal autofill panel (Cmd-Shift-Space by default) renders above the lock window and works as expected.
 - Cmd-R reloads, Cmd-+/- zooms, Cmd-0 resets zoom, Cmd-C/V/X/A/Z all work via the (hidden) Edit menu.
 
