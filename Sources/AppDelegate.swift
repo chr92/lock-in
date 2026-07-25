@@ -10,10 +10,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var pomodoroActive = false
     private var breakTimer: Timer?
     private var breakCountdownWindow: NSPanel?
+    private var visibilityObservers: [NSObjectProtocol] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
         showEntry()
+        observeEntryWindowVisibility()
     }
 
     // The menu bar is hidden once the lock starts, but macOS still routes
@@ -31,6 +33,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             keyEquivalent: ""
         )
         appMenu.addItem(aboutItem)
+        appMenu.addItem(.separator())
+        // Safe to expose unconditionally: applicationShouldTerminate refuses
+        // while a lock is active, so this only works between sessions.
+        appMenu.addItem(NSMenuItem(
+            title: "Quit Lock In",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        ))
         appItem.submenu = appMenu
         mainMenu.addItem(appItem)
 
@@ -129,8 +139,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         lockedController = nil
 
         // In pomodoro mode a finished focus block rolls straight into a break.
-        if pomodoroActive, let seconds = currentConfig?.breakDuration {
+        if pomodoroActive, let config = currentConfig, let seconds = config.breakDuration {
             pomodoro.completedFocusBlocks += 1
+            pomodoro.totalFocusSeconds += config.duration
             beginBreak(seconds: seconds)
         }
     }
@@ -140,7 +151,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func beginBreak(seconds: TimeInterval) {
         pomodoro.isOnBreak = true
         pomodoro.breakEndTime = Date().addingTimeInterval(seconds)
-        showBreakCountdown()
+        updateBreakCountdownVisibility()
 
         breakTimer?.invalidate()
         breakTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -169,6 +180,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         pomodoro.isOnBreak = false
         pomodoro.breakEndTime = nil
         pomodoro.completedFocusBlocks = 0
+        pomodoro.totalFocusSeconds = 0
         currentConfig = nil
 
         // Surface the setup screen so it's obvious the cycle has stopped.
@@ -178,6 +190,42 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             showEntry()
         }
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// The floating countdown exists only to cover the case where the break
+    /// screen isn't on screen. Showing both at once is redundant, so the panel
+    /// tracks whether the entry window is actually visible (not hidden behind
+    /// another app, not minimised).
+    private func updateBreakCountdownVisibility() {
+        guard pomodoro.isOnBreak else {
+            hideBreakCountdown()
+            return
+        }
+        let entryOnScreen = entryWindow.map {
+            $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible)
+        } ?? false
+        if entryOnScreen {
+            hideBreakCountdown()
+        } else {
+            showBreakCountdown()
+        }
+    }
+
+    private func observeEntryWindowVisibility() {
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSApplication.didBecomeActiveNotification,
+            NSApplication.didResignActiveNotification,
+            NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification,
+        ]
+        for name in names {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.updateBreakCountdownVisibility()
+            }
+            visibilityObservers.append(token)
+        }
     }
 
     /// A small always-on-top countdown so the break remains visible while

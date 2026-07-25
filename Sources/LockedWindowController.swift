@@ -162,6 +162,7 @@ final class LockedWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
         let view = TimerOverlay(
             state: state,
             primaryHost: config.initialURL.host ?? "",
+            intention: config.intention,
             onEndSession: { [weak self] in self?.onComplete() },
             onReset: { [weak self] in self?.resetToStart() }
         )
@@ -329,6 +330,7 @@ final class LockedWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
 struct TimerOverlay: View {
     @ObservedObject var state: LockSessionState
     let primaryHost: String
+    let intention: String
     let onEndSession: () -> Void
     let onReset: () -> Void
     @State private var displayTime: TimeInterval = 0
@@ -382,6 +384,12 @@ struct TimerOverlay: View {
             }
             Text(format(displayTime))
                 .font(.system(size: 22, weight: .semibold, design: .monospaced))
+            if !intention.isEmpty {
+                Text(intention)
+                    .font(.callout)
+                    .fontWeight(.medium)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text("Locked to \(primaryHost)")
                 .font(.caption)
                 .foregroundColor(.secondary)

@@ -40,6 +40,8 @@ struct LockConfig {
     let allowedHosts: Set<String>
     let duration: TimeInterval
     let userAgent: String?
+    /// Optional note shown in the timer popover during a session.
+    let intention: String
     /// Non-nil puts the session in pomodoro mode: when the focus timer ends the
     /// lock releases for this long, then re-locks automatically.
     let breakDuration: TimeInterval?
@@ -51,13 +53,116 @@ final class PomodoroState: ObservableObject {
     @Published var isOnBreak: Bool = false
     @Published var breakEndTime: Date?
     @Published var completedFocusBlocks: Int = 0
+    @Published var totalFocusSeconds: TimeInterval = 0
+}
+
+/// Large hh:mm duration control. Each column has its own arrows that move by a
+/// single unit, and each column can be typed into directly. Steps are applied
+/// to the total, so nudging minutes past 59 rolls the hour over naturally.
+struct DurationField: View {
+    let label: String
+    @Binding var minutes: Int
+    let range: ClosedRange<Int>
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(label)
+                .font(.system(size: 11, weight: .semibold))
+                .tracking(2)
+                .foregroundColor(.secondary)
+
+            HStack(alignment: .center, spacing: 4) {
+                ComponentStepper(
+                    value: minutes / 60,
+                    canIncrease: minutes + 60 <= range.upperBound,
+                    canDecrease: minutes - 60 >= range.lowerBound,
+                    onStep: { apply(delta: $0 * 60) },
+                    onType: { typed in setTotal(typed * 60 + minutes % 60) }
+                )
+
+                Text(":")
+                    .font(.system(size: 40, weight: .semibold, design: .monospaced))
+                    .padding(.bottom, 2)
+
+                ComponentStepper(
+                    value: minutes % 60,
+                    canIncrease: minutes + 1 <= range.upperBound,
+                    canDecrease: minutes - 1 >= range.lowerBound,
+                    onStep: { apply(delta: $0) },
+                    onType: { typed in setTotal((minutes / 60) * 60 + typed) }
+                )
+            }
+        }
+    }
+
+    private func apply(delta: Int) { setTotal(minutes + delta) }
+
+    private func setTotal(_ total: Int) {
+        minutes = min(range.upperBound, max(range.lowerBound, total))
+    }
+}
+
+/// One two-digit column with an arrow above and below, each moving by 1.
+private struct ComponentStepper: View {
+    let value: Int
+    let canIncrease: Bool
+    let canDecrease: Bool
+    let onStep: (Int) -> Void
+    let onType: (Int) -> Void
+
+    @State private var text: String = ""
+    @FocusState private var isEditing: Bool
+
+    var body: some View {
+        VStack(spacing: 1) {
+            arrow("chevron.up", enabled: canIncrease) { onStep(1) }
+
+            TextField("", text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 40, weight: .semibold, design: .monospaced))
+                .multilineTextAlignment(.center)
+                .frame(width: 66)
+                .focused($isEditing)
+                .onSubmit { commit() }
+
+            arrow("chevron.down", enabled: canDecrease) { onStep(-1) }
+        }
+        .onAppear { text = String(format: "%02d", value) }
+        // Don't fight the user mid-edit; resync only when the field is idle.
+        .onChange(of: value) { newValue in
+            if !isEditing { text = String(format: "%02d", newValue) }
+        }
+        .onChange(of: isEditing) { editing in
+            if !editing { commit() }
+        }
+    }
+
+    private func arrow(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(enabled ? .accentColor : .secondary.opacity(0.3))
+                .frame(width: 66, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+
+    private func commit() {
+        let raw = text.trimmingCharacters(in: .whitespaces)
+        if let typed = Int(raw) {
+            onType(max(0, typed))
+        }
+        text = String(format: "%02d", value)
+    }
 }
 
 struct EntryView: View {
     @ObservedObject var pomodoro: PomodoroState
 
     @State private var urlString: String = ""
-    @State private var hours: Int = 0
+    @State private var intention: String = ""
     @State private var minutes: Int = 10
     @State private var breakMinutes: Int = 5
     @State private var mode: SessionMode = .single
@@ -84,7 +189,7 @@ struct EntryView: View {
             }
         }
         .padding(20)
-        .frame(width: 460, height: 560)
+        .frame(width: 460, height: 640)
     }
 
     // MARK: - Break screen
@@ -109,7 +214,7 @@ struct EntryView: View {
             }
 
             if pomodoro.completedFocusBlocks > 0 {
-                Text("\(pomodoro.completedFocusBlocks) focus block\(pomodoro.completedFocusBlocks == 1 ? "" : "s") done")
+                Text("\(pomodoro.completedFocusBlocks) focus block\(pomodoro.completedFocusBlocks == 1 ? "" : "s") done · \(humanDuration(pomodoro.totalFocusSeconds)) of focus")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -136,23 +241,20 @@ struct EntryView: View {
     // MARK: - Setup screen
 
     private var setupView: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 14) {
             Text("Lock In")
-                .font(.system(size: 28, weight: .bold))
+                .font(.system(size: 30, weight: .bold))
+                .padding(.top, 4)
 
-            Text("One site. One window. No escape until the timer ends.")
-                .font(.callout)
-                .foregroundColor(.secondary)
+            TextField("docs.google.com", text: $urlString)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 15, design: .monospaced))
+                .multilineTextAlignment(.center)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Site").font(.caption).foregroundColor(.secondary)
-                TextField("https://docs.google.com", text: $urlString)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.body, design: .monospaced))
-                Text("Subdomains of the entered host are included automatically.")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-            }
+            TextField("What's your focus?", text: $intention)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 14))
+                .multilineTextAlignment(.center)
 
             Picker("Mode", selection: $mode) {
                 ForEach(SessionMode.allCases) { Text($0.rawValue).tag($0) }
@@ -160,63 +262,49 @@ struct EntryView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(mode == .pomodoro ? "Focus length" : "Duration")
-                    .font(.caption).foregroundColor(.secondary)
-                HStack(spacing: 16) {
-                    Stepper("\(hours) h", value: $hours, in: 0...12)
-                        .frame(maxWidth: 110)
-                    Stepper(
-                        "\(minutes) min",
-                        onIncrement: { minutes = bumpMinutes(minutes, up: true) },
-                        onDecrement: { minutes = bumpMinutes(minutes, up: false) }
-                    )
-                    .frame(maxWidth: 130)
-                }
-            }
+            Spacer(minLength: 0)
+
+            DurationField(
+                label: mode == .pomodoro ? "FOCUS" : "DURATION",
+                minutes: $minutes,
+                range: 1...720
+            )
 
             if mode == .pomodoro {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Break length").font(.caption).foregroundColor(.secondary)
-                    Stepper(
-                        "\(breakMinutes) min",
-                        onIncrement: { breakMinutes = min(60, bumpMinutes(breakMinutes, up: true)) },
-                        onDecrement: { breakMinutes = max(1, bumpMinutes(breakMinutes, up: false)) }
-                    )
-                    .frame(maxWidth: 130)
-                    Text("Focus and break alternate until you stop it. A floating countdown stays on screen during the break.")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                DurationField(label: "BREAK", minutes: $breakMinutes, range: 1...120)
             }
 
-            Toggle("Allow login redirects (Google, Apple, Microsoft)", isOn: $allowAuthProviders)
-                .font(.callout)
+            Spacer(minLength: 0)
 
             if let err = validationError {
                 Text(err).foregroundColor(.red).font(.callout)
             }
 
-            Spacer(minLength: 0)
-
             Button(action: start) {
-                Text(mode == .pomodoro ? "Start Pomodoro" : "Start Lock-In")
+                Text(mode == .pomodoro ? "Start pomodoro" : "Start lock-in")
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
             }
+            .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
-            .disabled(totalSeconds == 0 || parsed == nil)
+            .disabled(minutes == 0 || parsed == nil)
 
-            Text("Once started: menu bar and Dock hide, Cmd-Tab is disabled, the window covers all Spaces. Force-quit via Activity Monitor or Terminal still works — this is a soft lock.")
+            Toggle("Allow login redirects (Google, Apple, Microsoft)", isOn: $allowAuthProviders)
                 .font(.caption)
                 .foregroundColor(.secondary)
+
+            Text(mode == .pomodoro
+                 ? "Focus and break alternate until you stop it. Subdomains of the site are included automatically."
+                 : "Subdomains of the site are included automatically. Force-quit still works — this is a soft lock.")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
             Text("build \(Self.buildStamp)")
                 .font(.caption2)
-                .foregroundColor(.secondary.opacity(0.6))
+                .foregroundColor(.secondary.opacity(0.5))
         }
     }
 
@@ -225,18 +313,14 @@ struct EntryView: View {
     static let buildStamp: String =
         Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
 
-    private var totalSeconds: Int { hours * 3600 + minutes * 60 }
+    private var totalSeconds: Int { minutes * 60 }
 
-    // 1-minute steps below 5; 5-minute steps at 5 and above. Decrementing from 5
-    // drops to 4 (not 0) so you can ratchet finely once you're in the low range.
-    private func bumpMinutes(_ current: Int, up: Bool) -> Int {
-        if up {
-            let next = current < 5 ? current + 1 : current + 5
-            return min(59, next)
-        } else {
-            let next = current <= 5 ? current - 1 : current - 5
-            return max(0, next)
-        }
+    /// "50 min" / "1 h 15 min" — for the running focus total on the break screen.
+    private func humanDuration(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds.rounded()) / 60
+        let h = total / 60, m = total % 60
+        if h == 0 { return "\(m) min" }
+        return m == 0 ? "\(h) h" : "\(h) h \(m) min"
     }
 
     private var parsed: (URL, String)? {
@@ -280,6 +364,7 @@ struct EntryView: View {
             allowedHosts: allowed,
             duration: TimeInterval(totalSeconds),
             userAgent: BrowserIdentity.userAgent,
+            intention: intention.trimmingCharacters(in: .whitespacesAndNewlines),
             breakDuration: mode == .pomodoro ? TimeInterval(breakMinutes * 60) : nil
         ))
     }

@@ -13,9 +13,10 @@ Download the latest `LockIn.app.zip` from the [Releases](../../releases) page, u
 ## Use
 
 1. Open the app and enter the site you want to lock yourself into (e.g. `750words.com`, `docs.google.com`). Subdomains are included automatically — entering `google.com` covers `docs.google.com`, `accounts.google.com`, etc.
-2. Choose **Single session** or **Pomodoro**.
-3. Pick a duration. Below 5 minutes the stepper goes in 1-minute increments, otherwise 5.
-4. Click **Start**. The browser fills the screen.
+2. Optionally answer **What's your focus?** — whatever you write is shown in the timer popover during the session as a reminder of what you sat down to do.
+3. Choose **Single session** or **Pomodoro**.
+4. Set the duration on the hh:mm control. Each column has arrows that move it by one, and you can type into either column directly.
+5. Click **Start**. The browser fills the screen.
 5. Hover the small ring in the top-right to see remaining time, return to the original URL, or end the session. Drag it if it's covering UI you need.
 
 ### Single session
