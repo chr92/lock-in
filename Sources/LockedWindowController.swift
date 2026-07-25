@@ -9,6 +9,15 @@ final class KeyableWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
+/// A panel that never takes key status, so the web view keeps first responder
+/// and keyboard shortcuts (Cmd-S and friends) still reach the page while the
+/// panel is on screen. Mouse clicks don't require key status, so its buttons
+/// still work.
+final class NonKeyPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
 final class LockSessionState: ObservableObject {
     let startTime: Date
     let endTime: Date
@@ -34,6 +43,7 @@ final class LockedWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
     private var timer: Timer?
     private var savedPresentationOptions: NSApplication.PresentationOptions
     private var timeUpHandled = false
+    private var promptWindow: NSPanel?
     private var blackoutWindows: [NSWindow] = []
     private var primaryScreen: NSScreen?
     private var screenObserver: NSObjectProtocol?
@@ -229,38 +239,71 @@ final class LockedWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
         }
     }
 
+    // Deliberately not an NSAlert sheet: a sheet is modal to the lock window and
+    // swallows every event, so the page underneath can't be saved while it's up
+    // — which is exactly what the prompt is asking you to do.
     private func presentTimeUp() {
-        // Pomodoro gets a heads-up too, so work can be saved before the lock
-        // drops — but no option to extend, since that would defeat the cycle.
-        // The break clock only starts once this is dismissed, so time spent
-        // saving isn't taken out of the break.
         if config.breakDuration != nil {
-            let alert = NSAlert()
-            alert.messageText = "Time for a break"
-            alert.informativeText = "Focus block finished. Save anything you need to — your break starts when you continue."
-            alert.addButton(withTitle: "Start break")
-            alert.alertStyle = .informational
-            alert.beginSheetModal(for: window) { [weak self] _ in
-                self?.onComplete()
-            }
-            return
+            // No extend option in pomodoro; that would defeat the cycle. The
+            // break clock starts on dismissal, so saving doesn't eat the break.
+            presentPrompt(
+                title: "Time for a break",
+                message: "Focus block finished. Save anything you need to — your break starts when you continue.",
+                primary: ("Start break", { [weak self] in self?.onComplete() }),
+                secondary: nil
+            )
+        } else {
+            presentPrompt(
+                title: "Time's up",
+                message: "Save anything you need to. Keep going with no countdown, or end the session now.",
+                primary: ("Keep going", { [weak self] in self?.enterFreeflow() }),
+                secondary: ("End session", { [weak self] in self?.onComplete() })
+            )
         }
+    }
 
-        let alert = NSAlert()
-        alert.messageText = "Time's up"
-        alert.informativeText = "Keep going in free-flow mode (no countdown), or end the session now?"
-        alert.addButton(withTitle: "Keep going")
-        alert.addButton(withTitle: "End session")
-        alert.alertStyle = .informational
+    private func presentPrompt(
+        title: String,
+        message: String,
+        primary: (String, () -> Void),
+        secondary: (String, () -> Void)?
+    ) {
+        dismissPrompt()
 
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self = self else { return }
-            if response == .alertFirstButtonReturn {
-                self.enterFreeflow()
-            } else {
-                self.onComplete()
-            }
-        }
+        let view = SessionPromptView(
+            title: title,
+            message: message,
+            primaryTitle: primary.0,
+            secondaryTitle: secondary?.0,
+            onPrimary: { [weak self] in self?.dismissPrompt(); primary.1() },
+            onSecondary: secondary.map { action in { [weak self] in self?.dismissPrompt(); action.1() } }
+        )
+
+        let hosting = NSHostingController(rootView: view)
+        let panel = NonKeyPanel(contentViewController: hosting)
+        panel.styleMask = [.borderless, .nonactivatingPanel]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        panel.hidesOnDeactivate = false
+
+        let size = NSSize(width: 420, height: secondary == nil ? 150 : 190)
+        panel.setContentSize(size)
+        let screen = window.screen ?? NSScreen.main ?? NSScreen.screens[0]
+        panel.setFrameOrigin(NSPoint(
+            x: screen.frame.midX - size.width / 2,
+            y: screen.frame.maxY - size.height - 80
+        ))
+        // orderFrontRegardless, not makeKey — the web view keeps first responder.
+        panel.orderFrontRegardless()
+        promptWindow = panel
+    }
+
+    private func dismissPrompt() {
+        promptWindow?.orderOut(nil)
+        promptWindow = nil
     }
 
     private func enterFreeflow() {
@@ -272,6 +315,7 @@ final class LockedWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
     }
 
     func tearDown() {
+        dismissPrompt()
         timer?.invalidate(); timer = nil
         if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
         if let o = screenObserver { NotificationCenter.default.removeObserver(o); screenObserver = nil }
@@ -462,6 +506,55 @@ struct TimerOverlay: View {
         let s = total % 60
         if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
         return String(format: "%02d:%02d", m, s)
+    }
+}
+
+// MARK: - Non-modal session prompt
+
+/// Shown instead of an NSAlert so the page underneath stays interactive and
+/// saveable while the prompt is up.
+struct SessionPromptView: View {
+    let title: String
+    let message: String
+    let primaryTitle: String
+    let secondaryTitle: String?
+    let onPrimary: () -> Void
+    let onSecondary: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+            Text(message)
+                .font(.callout)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                if let secondaryTitle = secondaryTitle, let onSecondary = onSecondary {
+                    Button(action: onSecondary) {
+                        Text(secondaryTitle).frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.large)
+                }
+                Button(action: onPrimary) {
+                    Text(primaryTitle).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+            .padding(.top, 2)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(nsColor: .windowBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+        )
     }
 }
 
