@@ -230,10 +230,19 @@ final class LockedWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
     }
 
     private func presentTimeUp() {
-        // Pomodoro runs unattended: a finished focus block rolls straight into
-        // the break rather than waiting on a prompt.
+        // Pomodoro gets a heads-up too, so work can be saved before the lock
+        // drops — but no option to extend, since that would defeat the cycle.
+        // The break clock only starts once this is dismissed, so time spent
+        // saving isn't taken out of the break.
         if config.breakDuration != nil {
-            onComplete()
+            let alert = NSAlert()
+            alert.messageText = "Time for a break"
+            alert.informativeText = "Focus block finished. Save anything you need to — your break starts when you continue."
+            alert.addButton(withTitle: "Start break")
+            alert.alertStyle = .informational
+            alert.beginSheetModal(for: window) { [weak self] _ in
+                self?.onComplete()
+            }
             return
         }
 
@@ -385,10 +394,20 @@ struct TimerOverlay: View {
             Text(format(displayTime))
                 .font(.system(size: 22, weight: .semibold, design: .monospaced))
             if !intention.isEmpty {
-                Text(intention)
-                    .font(.callout)
-                    .fontWeight(.medium)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("FOCUS")
+                        .font(.system(size: 9, weight: .semibold))
+                        .tracking(1.5)
+                        .foregroundColor(.secondary)
+                    Text(intention)
+                        .font(.callout)
+                        .fontWeight(.medium)
+                        // Wrap rather than widen; cap the height so a pasted
+                        // paragraph can't turn the popover into a wall of text.
+                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             Text("Locked to \(primaryHost)")
                 .font(.caption)
@@ -408,7 +427,9 @@ struct TimerOverlay: View {
             }
         }
         .padding(14)
-        .frame(minWidth: 220, alignment: .leading)
+        // A fixed width is what forces long intention text to wrap; with only a
+        // minimum, the popover would stretch to fit the longest line instead.
+        .frame(width: 250, alignment: .leading)
     }
 
     // Show on hover-in immediately; on hover-out, schedule a short delayed
