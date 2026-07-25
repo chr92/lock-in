@@ -163,10 +163,12 @@ struct EntryView: View {
 
     @State private var urlString: String = ""
     @State private var intention: String = ""
+    // Each mode keeps its own length, so switching tabs doesn't clobber the
+    // other's value: 10 for a one-off, the classic 25/5 for pomodoro.
     @State private var minutes: Int = 10
+    @State private var focusMinutes: Int = 25
     @State private var breakMinutes: Int = 5
     @State private var mode: SessionMode = .single
-    @State private var allowAuthProviders: Bool = true
     @State private var validationError: String?
 
     let onStart: (LockConfig) -> Void
@@ -246,7 +248,7 @@ struct EntryView: View {
                 .font(.system(size: 30, weight: .bold))
                 .padding(.top, 4)
 
-            TextField("docs.google.com", text: $urlString)
+            TextField("allowed domain", text: $urlString)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 15, design: .monospaced))
                 .multilineTextAlignment(.center)
@@ -266,7 +268,7 @@ struct EntryView: View {
 
             DurationField(
                 label: mode == .pomodoro ? "FOCUS" : "DURATION",
-                minutes: $minutes,
+                minutes: mode == .pomodoro ? $focusMinutes : $minutes,
                 range: 1...720
             )
 
@@ -288,15 +290,11 @@ struct EntryView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
-            .disabled(minutes == 0 || parsed == nil)
-
-            Toggle("Allow login redirects (Google, Apple, Microsoft)", isOn: $allowAuthProviders)
-                .font(.caption)
-                .foregroundColor(.secondary)
+            .disabled(totalSeconds == 0 || parsed == nil)
 
             Text(mode == .pomodoro
-                 ? "Focus and break alternate until you stop it. Subdomains of the site are included automatically."
-                 : "Subdomains of the site are included automatically. Force-quit still works — this is a soft lock.")
+                 ? "Subdomains are included automatically. Focus and break alternate until you stop it."
+                 : "Subdomains are included automatically. Once a session starts, other apps open behind the lock window — expect to see it through.")
                 .font(.caption2)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
@@ -313,7 +311,7 @@ struct EntryView: View {
     static let buildStamp: String =
         Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
 
-    private var totalSeconds: Int { minutes * 60 }
+    private var totalSeconds: Int { (mode == .pomodoro ? focusMinutes : minutes) * 60 }
 
     /// "50 min" / "1 h 15 min" — for the running focus total on the break screen.
     private func humanDuration(_ seconds: TimeInterval) -> String {
@@ -323,7 +321,7 @@ struct EntryView: View {
         return m == 0 ? "\(h) h" : "\(h) h \(m) min"
     }
 
-    private var parsed: (URL, String)? {
+    private var parsed: (url: URL, host: String)? {
         let trimmed = urlString.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
         let withScheme = trimmed.contains("://") ? trimmed : "https://" + trimmed
@@ -345,7 +343,7 @@ struct EntryView: View {
 
     private func start() {
         guard let (url, host) = parsed else {
-            validationError = "Enter a valid URL."
+            validationError = "Enter a valid domain."
             return
         }
         guard totalSeconds > 0 else {
@@ -353,10 +351,10 @@ struct EntryView: View {
             return
         }
 
+        // Login providers are always permitted: without them any sign-in flow
+        // dead-ends mid-redirect, which makes the lock unusable rather than strict.
         var allowed: Set<String> = [host]
-        if allowAuthProviders {
-            for h in authProviderHosts { allowed.insert(h) }
-        }
+        for provider in authProviderHosts { allowed.insert(provider) }
 
         validationError = nil
         onStart(LockConfig(
